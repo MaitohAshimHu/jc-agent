@@ -84,6 +84,8 @@
 
 ## Files Created or Modified
 
+- Created and updated public-facing `README.md` (high-impact, startup/VC & developer presentation covering problem, solution, architecture, hotkeys, roadmap, founder portfolio at ashim.dev, GitHub profile, and direct WhatsApp / email / LinkedIn / Instagram channels).
+- Updated `.gitignore` with comprehensive rules for Rust artifacts, SQLite state/databases, secrets/tokens, OS dumps, and temporary files.
 - Step 14 modified `src/llm/types.rs`, `src/llm/client.rs`, `src/agent/mod.rs`, `src/agent/repl.rs`, `src/tui/app.rs`, `src/tui/mod.rs`, `PLAN.md`, and `STATUS.md`.
 - Step 13 modified `src/agent/mod.rs`, `src/agent/repl.rs`, `src/mcp/mod.rs`, `src/tui/app.rs`, `src/tui/mod.rs`, `src/tui/modals.rs`, `src/tui/ui.rs`, `PLAN.md`, and `STATUS.md`.
 - Step 12 modified `src/tui/app.rs`, `src/tui/mod.rs`, `src/tui/modals.rs`, `src/tui/ui.rs`, `PLAN.md`, and `STATUS.md`.
@@ -93,9 +95,10 @@
 
 ## Remaining Warnings and Issues
 
-- Step 8 still needs the live two-provider and REA acceptance run. Use each provider's key at the hidden `API key` prompt in `model add` or `model edit`.
-- The Linux kernel keyring can clear credentials on reboot.
+- Step 8 live acceptance is mapped into Step 18 of Phase 3 once live API keys and production endpoints are ready.
+- Clippy warning in `src/tui/mod.rs:258` queued for Step 15 refactoring.
+- The Linux kernel keyring session lifetime will be upgraded to persistent Secret Service (`sync-secret-service` / `libsecret`) in Step 15.
 
-## Exact Next Action — Step 8 Live Acceptance
+## Exact Next Action — Phase 3 Step 15
 
-- Run the remaining two-live-provider and REA acceptance check in `PLAN.md`. Phase 2 Steps 10–14 are verified with offline fixtures.
+- Implement Step 15 from `PLAN.md`: Clippy cleanup in `src/tui/mod.rs:258`, reboot-proof keyring persistence (`libsecret` / Secret Service), and `jc-agent doctor` environment diagnostic command.

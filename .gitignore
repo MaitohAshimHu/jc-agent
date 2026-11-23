@@ -1,1 +1,41 @@
-/target
+# Rust / Cargo build artifacts
+/target/
+**/*.rs.bk
+*.pdb
+
+# Local databases & application state
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+state.db
+
+# Secrets, private keys, environment files
+.env
+.env.*
+*.key
+*.pem
+*.secret
+*.token
+secrets/
+
+# IDE, editor & workspace configs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Operating system & diagnostic files
+.DS_Store
+Thumbs.db
+core
+core.*
+*.log
+*.sock
+
+# Temporary scratch directories
+/tmp/
+/temp/

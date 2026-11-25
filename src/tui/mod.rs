@@ -31,7 +31,7 @@ use crate::{
         load_key, select_startup_model, AgentSession, ApprovalDecision, ReplyEvent, ToolApprover,
     },
     mcp::{McpManager, ToolProfile},
-    storage::db::{Database, ModelConfig},
+    storage::db::{Database, ModelConfig, SavedChat},
 };
 
 use app::{AgentToUi, AppState, UiToAgent};
@@ -90,12 +90,16 @@ impl Drop for TerminalGuard {
     }
 }
 
-pub(crate) async fn run(alias: Option<String>) -> anyhow::Result<()> {
+pub(crate) async fn run(
+    alias: Option<String>,
+    project: Option<String>,
+    saved: Option<SavedChat>,
+) -> anyhow::Result<()> {
     let guard = TerminalGuard::new()?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let (command_tx, command_rx) = mpsc::unbounded_channel();
     let (agent_tx, mut agent_rx) = mpsc::unbounded_channel();
-    let mut worker = tokio::spawn(run_agent(alias, command_rx, agent_tx));
+    let mut worker = tokio::spawn(run_agent(alias, project, saved, command_rx, agent_tx));
 
     let result = event_loop(&mut terminal, &command_tx, &mut agent_rx).await;
     let _ = command_tx.send(UiToAgent::Shutdown);
@@ -149,6 +153,9 @@ async fn event_loop(
                                 None
                             }
                             KeyCode::F(2) if key.kind == KeyEventKind::Press => app.cycle_model(),
+                            KeyCode::Char('s') if ctrl && !app.is_busy && key.kind == KeyEventKind::Press => {
+                                Some(UiToAgent::CycleSkill)
+                            }
                             KeyCode::Char('t') if ctrl => {
                                 app.open_tool_profile_picker();
                                 None
@@ -195,6 +202,8 @@ async fn event_loop(
 
 async fn run_agent(
     alias: Option<String>,
+    project: Option<String>,
+    saved: Option<SavedChat>,
     mut commands: mpsc::UnboundedReceiver<UiToAgent>,
     updates: mpsc::UnboundedSender<AgentToUi>,
 ) -> anyhow::Result<()> {
@@ -203,7 +212,7 @@ async fn run_agent(
         // The UI cannot submit commands before startup completes.
         _ = commands.recv() => return Ok(()),
     };
-    let (mut session, models) = match session {
+    let (mut session, models, skills) = match session {
         Ok(session) => session,
         Err(error) => {
             let _ = updates.send(AgentToUi::Error(format!("{error:#}")));
@@ -211,6 +220,14 @@ async fn run_agent(
         }
     };
 
+    session.configure_chat(saved, models.clone());
+    let _ = updates.send(AgentToUi::HistoryLoaded(session.history().to_vec()));
+    session.project_prompt = project;
+    let mut active_skill = skills.iter().position(|skill| skill.is_active);
+    if let Some(index) = active_skill {
+        session.skill_prompt = Some(skills[index].system_prompt.clone());
+        let _ = updates.send(AgentToUi::SkillChanged(skills[index].name.clone()));
+    }
     let _ = updates.send(AgentToUi::ModelsLoaded(models));
     publish_model(&session, &updates);
     let counts = session.tool_counts();
@@ -235,6 +252,7 @@ async fn run_agent(
                     let update = match event {
                         ReplyEvent::Delta(text) => AgentToUi::StreamDelta(text.into()),
                         ReplyEvent::Finished(text) => AgentToUi::AssistantText(text.into()),
+                        ReplyEvent::Failover(model) => AgentToUi::ProviderFailover(model.clone()),
                     };
                     let _ = updates.send(update);
                 };
@@ -255,10 +273,8 @@ async fn run_agent(
                                     publish_profile(profile, &counts, &updates);
                                 }
                                 UiToAgent::ToolApprovalResponse { call_id, decision } => {
-                                    if pending.as_ref().is_some_and(|(id, _)| *id == call_id) {
-                                        if let Some((_, response)) = pending.take() {
-                                            let _ = response.send(decision);
-                                        }
+                                    if let Some((_, response)) = pending.take_if(|(id, _)| *id == call_id) {
+                                        let _ = response.send(decision);
                                     }
                                 }
                                 command @ (UiToAgent::ClearHistory | UiToAgent::Shutdown) => break Some(command),
@@ -294,10 +310,24 @@ async fn run_agent(
 
         match command {
             UiToAgent::ClearHistory => {
-                session.clear_history();
+                let result = session.clear_history();
                 let _ = updates.send(AgentToUi::HistoryCleared);
+                if let Err(error) = result {
+                    let _ = updates.send(AgentToUi::HistoryLoaded(session.history().to_vec()));
+                    let _ = updates.send(AgentToUi::Error(format!("{error:#}")));
+                }
             }
             UiToAgent::Shutdown => break,
+            UiToAgent::CycleSkill => {
+                active_skill = match active_skill {
+                    Some(index) => (index + 1 < skills.len()).then_some(index + 1),
+                    None => (!skills.is_empty()).then_some(0),
+                };
+                let skill = active_skill.map(|index| &skills[index]);
+                session.skill_prompt = skill.map(|skill| skill.system_prompt.clone());
+                let name = skill.map_or("Off", |skill| skill.name.as_str());
+                let _ = updates.send(AgentToUi::SkillChanged(name.into()));
+            }
             UiToAgent::SwitchModel { alias } => match load_model(alias).await {
                 Ok((model, key)) => {
                     session.switch_model(model, key);
@@ -387,14 +417,26 @@ async fn load_model(alias: String) -> anyhow::Result<(ModelConfig, String)> {
     .await?
 }
 
-async fn start_session(alias: Option<String>) -> anyhow::Result<(AgentSession, Vec<ModelConfig>)> {
-    let (model, key, configs, models) = tokio::task::spawn_blocking(move || {
+async fn start_session(
+    alias: Option<String>,
+) -> anyhow::Result<(
+    AgentSession,
+    Vec<ModelConfig>,
+    Vec<crate::storage::db::Skill>,
+)> {
+    let (model, key, configs, models, skills) = tokio::task::spawn_blocking(move || {
         let db = Database::open_default()?;
         let model = select_startup_model(&db, alias.as_deref())?;
         let key = load_key(&model)?;
-        Ok::<_, anyhow::Error>((model, key, db.list_mcps()?, db.list_models()?))
+        Ok::<_, anyhow::Error>((
+            model,
+            key,
+            db.list_mcps()?,
+            db.list_models()?,
+            db.list_skills()?,
+        ))
     })
     .await??;
     let mcp = McpManager::start_configs(configs).await?;
-    Ok((AgentSession::new(model, key, mcp), models))
+    Ok((AgentSession::new(model, key, mcp), models, skills))
 }

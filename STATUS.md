@@ -2,6 +2,43 @@
 
 `jc-agent` is the canonical project, Cargo package, and CLI binary name. The repository naming audit updated `AGENTS.md` and verified the name in `Cargo.toml`, `Cargo.lock`, and `PLAN.md`.
 
+## Phase 3 Progress
+
+- Completed Step 15. Linux API key storage now uses the desktop Secret Service with an encrypted D-Bus session. Enter credentials saved by the former kernel-keyring backend again with `jc-agent model edit`. No reboot was performed.
+- Added `jc-agent doctor` for SQLite integrity, Secret Service write/read/delete, Node.js version, Ghidra and Java paths, and configured MCP executable status. The MCP check inspects configuration without launching servers. The TUI approval response now uses `pending.take_if(...)`.
+- Implemented the Step 18 installer and verified that the release binary runs via `PATH` from a separate directory using a temporary install destination.
+- `cargo check --offline` and `cargo clippy --offline --all-targets` passed without warnings. All 17 tests passed. Doctor passed with an isolated database and the desktop Secret Service. It detected Node.js v26.12.0, Ghidra at `/opt/ghidra`, and Java at `/usr/bin/java`.
+- Created `install.sh` and `src/cli/doctor.rs`. Modified `Cargo.toml`, `Cargo.lock`, `README.md`, `PLAN.md`, `STATUS.md`, `src/cli/mcp_wizard.rs`, `src/cli/mod.rs`, `src/main.rs`, `src/storage/db.rs`, `src/storage/secrets.rs`, and `src/tui/mod.rs`.
+
+## Step 16 Complete — Skills and Custom System Prompts
+
+- Added SQLite skill storage, interactive `skill add`, `edit`, `delete`, `list`, and `activate`, and templates for general coding and defensive security review.
+- Plain and TUI chats load the nearest Git root's `AGENTS.md` unless `--no-project-context` is passed. Ctrl+S cycles the session skill between replies. Requests prepend the current instructions while conversation history remains intact.
+- Rechecked Step 15 with the desktop Secret Service and an isolated database. SQLite and Secret Service passed, and doctor found Node.js, Ghidra, and Java. Reboot persistence and live provider acceptance remain unverified.
+- Cargo check and Clippy passed without warnings, all 19 tests passed, and a pseudo-terminal test verified interactive skill creation and listing.
+- Created `src/cli/skill_wizard.rs`. Modified `src/storage/db.rs`, `src/cli/mod.rs`, `src/main.rs`, `src/agent/mod.rs`, `src/agent/repl.rs`, `src/tui/mod.rs`, `src/tui/app.rs`, `README.md`, `PLAN.md`, and `STATUS.md`.
+
+## Step 17 Complete — Session Persistence and Provider Failover
+
+- Both chat modes save ordered messages in SQLite after completed replies and tool rounds. `chat --resume` opens a session picker, and `chat --resume=<ID>` opens a saved chat directly. Resume restores provider request history, including structured tool calls and matching results. Concurrent updates to a saved chat are detected before replacing its history.
+- HTTP 429, HTTP 5xx, and request timeouts trigger retries in model alias order. The request deadline is 120 seconds. Failover retains the current MCP manager and conversation. The TUI removes any partial reply from the failed attempt and reports the model switch.
+- `cargo check --offline` and `cargo clippy --offline --all-targets` passed without warnings. All 21 tests passed with loopback networking enabled. The mock 429 test verified the model switch and identical request history. A separate two-process plain CLI smoke test verified save and resume under the same SQLite session ID. Live provider failover and interactive TUI resume remain unverified.
+- Modified `src/storage/db.rs`, `src/cli/mod.rs`, `src/main.rs`, `src/agent/mod.rs`, `src/agent/repl.rs`, `src/llm/client.rs`, `src/tui/mod.rs`, `src/tui/app.rs`, `README.md`, `PLAN.md`, and `STATUS.md`.
+
+## Step 18 — Global Install Verified, Live Acceptance Pending
+
+- Ran `install.sh` with its default destination. From `/tmp`, `jc-agent` resolved on `PATH` to `~/.local/bin/jc-agent` and reported version 0.1.0.
+- The installed binary passed SQLite and desktop Secret Service diagnostics. The desktop database had no saved models or MCP servers.
+- The installed binary discovered 263 tools with `jc-agent mcp test rea` against cached REA 6.10.1 and Node.js 26.13.1 in an isolated database. The desktop database remains available for the interactive setup.
+- `cargo check --offline` and `cargo clippy --offline --all-targets` passed without warnings. All 21 tests passed with loopback networking enabled.
+- Modified `PLAN.md` and `STATUS.md`. Steps 8 and 18 remain open while live acceptance is pending.
+
+## Step 19 Complete — Phase 4 Beautification
+
+- Added the red-and-black TUI wordmark, compact layout, console header, prompt border, and first-run setup hint. Bare `jc-agent` opens chat in an interactive terminal and prints CLI help when redirected.
+- Reinstalled the release to `~/.local/bin/jc-agent`. Pseudo-terminal checks verified the installed startup view at 100 and 42 columns and alternate-screen restoration on exit. Cargo check and Clippy passed without warnings, and all 21 tests passed.
+- Modified `src/cli/mod.rs`, `src/main.rs`, `src/tui/app.rs`, `src/tui/theme.rs`, `src/tui/ui.rs`, `README.md`, `PLAN.md`, and `STATUS.md`. Live Step 18 acceptance is still pending provider setup.
+
 ## Phase 1 Progress
 
 - [x] Step 1 — Initialize Rust Project & Dependencies
@@ -84,7 +121,7 @@
 
 ## Files Created or Modified
 
-- Created and updated public-facing `README.md` (high-impact, startup/VC & developer presentation covering problem, solution, architecture, hotkeys, roadmap, founder portfolio at ashim.dev, GitHub profile, and direct WhatsApp / email / LinkedIn / Instagram channels).
+- Created and updated public-facing `README.md` (high-impact, startup/VC & developer presentation covering problem, solution, architecture, hotkeys, roadmap, founder portfolio at ashim.dev, GitHub profile, Fortified Developments at fortidev.site, and direct WhatsApp / email / LinkedIn / Instagram channels).
 - Updated `.gitignore` with comprehensive rules for Rust artifacts, SQLite state/databases, secrets/tokens, OS dumps, and temporary files.
 - Step 14 modified `src/llm/types.rs`, `src/llm/client.rs`, `src/agent/mod.rs`, `src/agent/repl.rs`, `src/tui/app.rs`, `src/tui/mod.rs`, `PLAN.md`, and `STATUS.md`.
 - Step 13 modified `src/agent/mod.rs`, `src/agent/repl.rs`, `src/mcp/mod.rs`, `src/tui/app.rs`, `src/tui/mod.rs`, `src/tui/modals.rs`, `src/tui/ui.rs`, `PLAN.md`, and `STATUS.md`.
@@ -95,10 +132,8 @@
 
 ## Remaining Warnings and Issues
 
-- Step 8 live acceptance is mapped into Step 18 of Phase 3 once live API keys and production endpoints are ready.
-- Clippy warning in `src/tui/mod.rs:258` queued for Step 15 refactoring.
-- The Linux kernel keyring session lifetime will be upgraded to persistent Secret Service (`sync-secret-service` / `libsecret`) in Step 15.
+- Live two-provider acceptance, including model switching, profile changes, and session resume with live providers, remains pending.
 
-## Exact Next Action — Phase 3 Step 15
+## Exact Next Action — Phase 3 Step 18
 
-- Implement Step 15 from `PLAN.md`: Clippy cleanup in `src/tui/mod.rs:258`, reboot-proof keyring persistence (`libsecret` / Secret Service), and `jc-agent doctor` environment diagnostic command.
+- Configure two live providers with the interactive `jc-agent model add` wizard. Then finish the live acceptance in `PLAN.md` and update the Step 8 and Step 18 checkboxes after verification.

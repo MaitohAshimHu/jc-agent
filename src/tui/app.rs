@@ -1,4 +1,6 @@
-use crate::{agent::ApprovalDecision, mcp::ToolProfile, storage::db::ModelConfig};
+use crate::{
+    agent::ApprovalDecision, llm::types::Message, mcp::ToolProfile, storage::db::ModelConfig,
+};
 
 use super::modals::ActiveModal;
 
@@ -8,6 +10,7 @@ pub enum UiToAgent {
         alias: String,
     },
     SetToolProfile(ToolProfile),
+    CycleSkill,
     ToolApprovalResponse {
         call_id: String,
         decision: ApprovalDecision,
@@ -29,6 +32,7 @@ pub enum AgentToUi {
         args_pretty: String,
     },
     ModelsLoaded(Vec<ModelConfig>),
+    SkillChanged(String),
     ModelSwitchFailed(String),
     ModelSwitched {
         alias: String,
@@ -46,6 +50,8 @@ pub enum AgentToUi {
     },
     Error(String),
     HistoryCleared,
+    HistoryLoaded(Vec<Message>),
+    ProviderFailover(ModelConfig),
     Done,
 }
 
@@ -80,7 +86,7 @@ pub(super) struct AppState {
     pub(super) is_busy: bool,
     pub(super) spinner: usize,
     pub(super) running_tool: Option<String>,
-    ready: bool,
+    pub(super) ready: bool,
     clearing: bool,
 }
 
@@ -202,6 +208,9 @@ impl AppState {
             return;
         }
         match event {
+            AgentToUi::SkillChanged(name) => {
+                self.messages.push(Entry::Tool(format!("Skill: {name}")))
+            }
             AgentToUi::AssistantText(text) => match self.streamed_entry.take() {
                 Some(index) => self.messages[index] = Entry::Assistant(text),
                 None if !text.is_empty() => self.messages.push(Entry::Assistant(text)),
@@ -268,6 +277,30 @@ impl AppState {
             }
             AgentToUi::Error(error) => self.messages.push(Entry::Error(error)),
             AgentToUi::HistoryCleared => self.history_cleared(),
+            AgentToUi::HistoryLoaded(history) => {
+                self.messages
+                    .extend(history.into_iter().filter_map(|message| {
+                        let content = message.content?;
+                        match message.role.as_str() {
+                            "user" => Some(Entry::User(content)),
+                            "assistant" => Some(Entry::Assistant(content)),
+                            "tool" => Some(Entry::Tool(content)),
+                            _ => None,
+                        }
+                    }));
+            }
+            AgentToUi::ProviderFailover(model) => {
+                if let Some(index) = self.streamed_entry.take() {
+                    self.messages.remove(index);
+                }
+                self.messages.push(Entry::Tool(format!(
+                    "Provider unavailable. Switching to {}.",
+                    model.alias
+                )));
+                self.model_alias = model.alias;
+                self.provider = model.provider;
+                self.context_window = model.context_window;
+            }
             AgentToUi::Done => {
                 self.streamed_entry = None;
                 if matches!(self.modal, ActiveModal::ToolApproval { .. }) {

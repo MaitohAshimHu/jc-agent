@@ -1,3 +1,5 @@
+use crate::llm::types::Message;
+
 use anyhow::{ensure, Context, Result};
 use directories::ProjectDirs;
 use rusqlite::{params, Connection};
@@ -28,6 +30,20 @@ pub struct McpServerConfig {
     pub enabled: bool,
 }
 
+pub(crate) struct Skill {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub system_prompt: String,
+    pub is_active: bool,
+}
+
+pub(crate) struct SavedChat {
+    pub id: String,
+    pub revision: i64,
+    pub messages: Vec<Message>,
+}
+
 pub struct Database {
     conn: Connection,
 }
@@ -43,6 +59,14 @@ impl Database {
         let db = Self { conn };
         db.init_schema()?;
         Ok(db)
+    }
+
+    pub(crate) fn check_integrity(&self) -> Result<()> {
+        let status: String = self
+            .conn
+            .query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+        anyhow::ensure!(status == "ok", "SQLite quick_check failed: {status}");
+        Ok(())
     }
 
     #[cfg(test)]
@@ -72,8 +96,144 @@ impl Database {
                 args_json TEXT NOT NULL,
                 env_json TEXT NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE TABLE IF NOT EXISTS skills (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                description TEXT NOT NULL,
+                system_prompt TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS one_active_skill ON skills(is_active)
+                WHERE is_active = 1;
+            CREATE TABLE IF NOT EXISTS chat_sessions (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                revision INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                session_id TEXT NOT NULL REFERENCES chat_sessions(id),
+                position INTEGER NOT NULL,
+                message_json TEXT NOT NULL,
+                PRIMARY KEY (session_id, position)
             );",
         )?;
+        Ok(())
+    }
+
+    pub(crate) fn list_chats(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, title FROM chat_sessions ORDER BY updated_at DESC, id")?;
+        let chats = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(chats.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn load_chat(&self, id: String) -> Result<SavedChat> {
+        let tx = self.conn.unchecked_transaction()?;
+        let revision = tx
+            .query_row(
+                "SELECT revision FROM chat_sessions WHERE id = ?1",
+                [&id],
+                |row| row.get(0),
+            )
+            .context("Could not load saved chat")?;
+        let messages = {
+            let mut stmt = tx.prepare(
+                "SELECT message_json FROM chat_messages WHERE session_id = ?1 ORDER BY position",
+            )?;
+            let rows = stmt.query_map([&id], |row| row.get::<_, String>(0))?;
+            rows.map(|row| Ok(serde_json::from_str(&row?)?))
+                .collect::<Result<Vec<_>>>()?
+        };
+        tx.commit()?;
+        Ok(SavedChat {
+            id,
+            revision,
+            messages,
+        })
+    }
+
+    pub(crate) fn save_chat(&self, id: &str, revision: i64, messages: &[Message]) -> Result<()> {
+        let title: String = messages
+            .iter()
+            .find(|message| message.role == "user")
+            .and_then(|message| message.content.as_deref())
+            .unwrap_or("Empty chat")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(64)
+            .collect();
+        let tx = self.conn.unchecked_transaction()?;
+        let updated = if revision == 0 {
+            tx.execute(
+                "INSERT INTO chat_sessions (id, title, revision) VALUES (?1, ?2, 1)",
+                params![id, title],
+            )?
+        } else {
+            tx.execute(
+                "UPDATE chat_sessions SET title = ?2, updated_at = CURRENT_TIMESTAMP,
+                 revision = revision + 1 WHERE id = ?1 AND revision = ?3",
+                params![id, title, revision],
+            )?
+        };
+        ensure!(updated == 1, "This chat was updated in another session");
+        tx.execute("DELETE FROM chat_messages WHERE session_id = ?1", [id])?;
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO chat_messages (session_id, position, message_json) VALUES (?1, ?2, ?3)",
+            )?;
+            for (position, message) in messages.iter().enumerate() {
+                insert.execute(params![id, position, serde_json::to_string(message)?])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn save_skill(&self, skill: &Skill) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO skills (id, name, description, system_prompt) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name,
+                 description = excluded.description, system_prompt = excluded.system_prompt",
+            params![skill.id, skill.name, skill.description, skill.system_prompt],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn list_skills(&self) -> Result<Vec<Skill>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, description, system_prompt, is_active FROM skills ORDER BY name",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(Skill {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                description: row.get(2)?,
+                system_prompt: row.get(3)?,
+                is_active: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn delete_skill(&self, id: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM skills WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub(crate) fn activate_skill(&self, id: Option<&str>) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("UPDATE skills SET is_active = 0 WHERE is_active = 1", [])?;
+        if let Some(id) = id {
+            let count = tx.execute("UPDATE skills SET is_active = 1 WHERE id = ?1", [id])?;
+            anyhow::ensure!(count == 1, "Skill no longer exists");
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -212,6 +372,59 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_round_trip_and_stale_writer() -> Result<()> {
+        let db = Database::open_in_memory()?;
+        let messages: Vec<Message> = serde_json::from_value(serde_json::json!([
+            {"role":"user","content":"Inspect fixture"},
+            {"role":"assistant","tool_calls":[{"id":"call-1","type":"function","function":{"name":"fixture","arguments":"{}"}}]},
+            {"role":"tool","content":"result","tool_call_id":"call-1"},
+            {"role":"assistant","content":"Done"}
+        ]))?;
+        db.save_chat("chat", 0, &messages)?;
+        assert_eq!(
+            db.list_chats()?,
+            vec![("chat".into(), "Inspect fixture".into())]
+        );
+        let saved = db.load_chat("chat".into())?;
+        assert_eq!(saved.revision, 1);
+        assert_eq!(
+            serde_json::to_value(saved.messages)?,
+            serde_json::to_value(&messages)?
+        );
+        db.save_chat("chat", saved.revision, &[])?;
+        assert!(db.save_chat("chat", saved.revision, &messages).is_err());
+        assert!(db.load_chat("chat".into())?.messages.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn skill_crud_and_activation() -> Result<()> {
+        let db = Database::open_in_memory()?;
+        let mut skill = Skill {
+            id: "first".into(),
+            name: "Coding".into(),
+            description: "Developer support".into(),
+            system_prompt: "Review code".into(),
+            is_active: false,
+        };
+        db.save_skill(&skill)?;
+        db.activate_skill(Some(&skill.id))?;
+        assert!(db.activate_skill(Some("missing")).is_err());
+        skill.system_prompt = "Explain code".into();
+        db.save_skill(&skill)?;
+        let saved = db.list_skills()?.pop().unwrap();
+        assert_eq!(saved.name, skill.name);
+        assert_eq!(saved.description, skill.description);
+        assert_eq!(saved.system_prompt, skill.system_prompt);
+        assert!(saved.is_active);
+        db.activate_skill(None)?;
+        assert!(!db.list_skills()?[0].is_active);
+        db.delete_skill(&skill.id)?;
+        assert!(db.list_skills()?.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn test_model_crud() -> Result<()> {

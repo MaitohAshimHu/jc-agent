@@ -7,18 +7,20 @@
 ---
 
 ### 🌐 Know More About Me & My Creations
-[![Portfolio](https://img.shields.io/badge/Portfolio-ashim.dev-FF6B6B?style=for-the-badge&logo=googlechrome&logoColor=white)](https://ashim.dev)
-[![GitHub](https://img.shields.io/badge/GitHub-MaitohAshimHu-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/MaitohAshimHu)
+[![Portfolio](https://img.shields.io/badge/Portfolio-ashim.dev-B5121B?style=for-the-badge&logo=firefoxbrowser&logoColor=white)](https://ashim.dev)
+[![GitHub](https://img.shields.io/badge/GitHub-MaitohAshimHu-111111?style=for-the-badge&logo=github&logoColor=white)](https://github.com/MaitohAshimHu)
+[![Building Fortified Developments](https://img.shields.io/badge/Building-Fortified_Developments-B5121B?style=for-the-badge&logoColor=white)](https://fortidev.site)
 
 ### 🤝 Hire • Collaborate • Discuss • Connect
-[![WhatsApp](https://img.shields.io/badge/WhatsApp-Chat_Now-25D366?style=for-the-badge&logo=whatsapp&logoColor=white)](https://wa.me/916204312017)
-[![Email](https://img.shields.io/badge/Email-ashim.dev.sec@gmail.com-EA4335?style=for-the-badge&logo=gmail&logoColor=white)](mailto:ashim.dev.sec@gmail.com)
+[![WhatsApp](https://img.shields.io/badge/WhatsApp-%2B916204312017-25D366?style=for-the-badge&logo=whatsapp&logoColor=white)](https://wa.me/916204312017)
+[![Email](https://img.shields.io/badge/Email-ashim.dev.sec%40gmail.com-EA4335?style=for-the-badge&logo=gmail&logoColor=white)](mailto:ashim.dev.sec@gmail.com)
 [![LinkedIn](https://img.shields.io/badge/LinkedIn-bharydangerous-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://linkedin.com/in/bharydangerous)
 [![Instagram](https://img.shields.io/badge/Instagram-@bharydangerous-E4405F?style=for-the-badge&logo=instagram&logoColor=white)](https://instagram.com/bharydangerous)
 
 <p align="center">
-  <b><a href="https://ashim.dev">🌐 Portfolio Website</a></b> •
-  <b><a href="https://github.com/MaitohAshimHu">🐙 Public GitHub</a></b> •
+  <b><a href="https://ashim.dev">🌐 Portfolio</a></b> •
+  <b><a href="https://github.com/MaitohAshimHu">🐙 GitHub</a></b> •
+  <b><a href="https://fortidev.site">🚀 Fortified Developments</a></b> •
   <b><a href="mailto:ashim.dev.sec@gmail.com">💼 Hire & Collaborate</a></b> •
   <b><a href="https://wa.me/916204312017">💬 WhatsApp (+91 6204312017)</a></b> •
   <b><a href="https://linkedin.com/in/bharydangerous">🔗 LinkedIn</a></b> •
@@ -129,11 +131,11 @@ jc-agent mcp test rea
 ```
 
 ### 5. 🔐 Linux OS Keyring Native
-`jc-agent` stores your precious API keys directly in the **Linux OS Keyring** (`libsecret` / Secret Service / kernel keyring). Your keys are never written to disk in plaintext, never leaked into git, and never stored in dotfiles.
+`jc-agent` stores API keys in the desktop Secret Service collection. Use an unlocked persistent collection in your desktop session. If you saved keys with a build that used the Linux kernel keyring, re-enter them with `jc-agent model edit`. The build requires the D-Bus development files (`dbus` on Arch).
 
-### 6. 🎨 High-Contrast Minimalist Dark & Coral TUI
+### 6. 🎨 Red-and-Black Terminal Console
 Designed for Omarchy and Arch Linux terminal aesthetics:
-- High-contrast obsidian dark palette (`#0F0F12`) with vibrant coral borders (`#FF6B6B`).
+- A black console with a red startup wordmark, compact branding for narrow terminals, and a first-run setup hint.
 - Non-blocking Tokio worker thread: UI stays buttery smooth even when waiting on 30-second model generations or heavy Ghidra decompilation passes.
 - Live token accounting: Prompt tokens, completion tokens, and session totals rendered live in the status bar.
 - Live Server-Sent Events (SSE) streaming with graceful JSON fallback.
@@ -143,6 +145,8 @@ Designed for Omarchy and Arch Linux terminal aesthetics:
 ## 🏁 Quickstart
 
 ### 📦 Build & Run
+
+Run `./install.sh` to build and install under `~/.local/bin`. Pass a directory as the first argument to choose a different destination. Add that directory to `PATH` to run `jc-agent` from any directory. Run `jc-agent doctor` to check SQLite, Secret Service, and local tool prerequisites.
 ```bash
 # Clone the repository
 git clone https://github.com/your-username/jc-agent.git
@@ -154,11 +158,23 @@ cargo build --release
 # Run the interactive model wizard (takes 30 seconds)
 ./target/release/jc-agent model add
 
-# Launch the TUI chat!
-./target/release/jc-agent chat
+# Launch the TUI from an interactive terminal
+./target/release/jc-agent
 ```
 
 *(Prefer a plain UNIX stdout/stdin REPL for scripting or minimal shells? Just run `jc-agent chat --plain`!)*
+
+### Skills and project context
+
+Run `jc-agent skill add` to create a custom system prompt or start from a template. Use `skill edit`, `skill delete`, and `skill list` to manage saved skills. Use `skill activate` to choose the default for new chats. In the TUI, press Ctrl+S between replies to cycle through saved skills and Off for the current session.
+
+Both chat modes load `AGENTS.md` from the nearest Git repository root and include it in model requests. Pass `jc-agent chat --no-project-context` to disable that behavior.
+
+### Saved chats and provider failover
+
+Chats save to local SQLite after each completed reply or tool round. Run `jc-agent chat --resume` to pick a saved chat, or `jc-agent chat --resume=<ID>` to open it directly. Both support `--plain` and `--model`. Clearing history also clears the saved transcript.
+
+On HTTP 429, HTTP 5xx, or a request timeout, chat retries the same request with the next configured model in alias order. The request includes the current conversation and tool definitions, and the session keeps its MCP connections open. The TUI reports the switch and updates its active model.
 
 ### ⌨️ TUI Keyboard Shortcuts Cheat Sheet
 
@@ -183,6 +199,7 @@ We believe high-performance AI tools should belong to engineers, not closed corp
 
 - **✅ Phase 1 & 2 (Complete & Verified)**: Rock-solid Rust engine, SQLite metadata, OS Keyring, stdio MCP hub, Ratatui TUI, live SSE streaming, scoped profiles, single-hotkey model switching.
 - **🔄 Phase 3 (Active)**: Reboot-proof Secret Service keyring upgrade, custom skills & system prompts (`jc-agent skill`), persistent chat sessions (`--resume`), and rate-limit auto-failover.
+- **🎨 Phase 4**: Red-and-black terminal startup, compact branding, and direct TUI launch.
 - **🔮 Future Phase A — Lightweight VS Code Extension**: Exposing `jc-agent` as a local Unix socket daemon (`~/.run/jc-agent.sock`) with a thin TypeScript extension. Zero extra memory footprint, sharing the exact same models, keyring, and MCP hub!
 - **🔮 Future Phase B — Standalone GUI Desktop App**: Making native, blazing-fast GUI tools powered by the exact same Rust core **at virtually zero cost for the community**.
 
@@ -196,6 +213,7 @@ We are actively developing `jc-agent` into a premier developer workstation and s
 
 Interested in early design partnership, commercial deployments, venture funding, or hiring?
 - **Founder & Lead Architect**: **Ashim** ([ashim.dev](https://ashim.dev) | [@MaitohAshimHu](https://github.com/MaitohAshimHu))
+- **Startup**: **Fortified Developments** ([fortidev.site](https://fortidev.site))
 - **Direct Connect**: [WhatsApp (+91 6204312017)](https://wa.me/916204312017) | [ashim.dev.sec@gmail.com](mailto:ashim.dev.sec@gmail.com)
 - **Professional & Socials**: [LinkedIn](https://linkedin.com/in/bharydangerous) | [Instagram (@bharydangerous)](https://instagram.com/bharydangerous)
 

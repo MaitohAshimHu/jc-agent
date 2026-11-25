@@ -11,7 +11,7 @@ reqwest = { version = "0.12", features = ["json", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
-keyring = { version = "3", features = ["linux-native"] }
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 directories = "5"
 anyhow = "1"
 uuid = { version = "1", features = ["v4"] }

@@ -2,7 +2,7 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, Paragraph, Wrap},
+    widgets::{Block, BorderType, Paragraph, Wrap},
     Frame,
 };
 
@@ -11,11 +11,20 @@ use super::{
     modals, theme,
 };
 
+const WORDMARK: [&str; 5] = [
+    "   ▄█  ▄████       ▄███▄  ▄████  ▄████  █▄  █  █████",
+    "    █  █           █   █  █      █      ██  █    █",
+    "    █  █      ▀▀▀  █▀▀▀█  █  ▀█  █▀▀▀   █ █ █    █",
+    " █  █  █           █   █  █   █  █      █  ██    █",
+    " ▀██▀  ▀████       █   █  ▀████  ▀████  █  ▀█    █",
+];
+
 const SPINNER: [&str; 4] = ["⠋", "⠙", "⠹", "⠸"];
 
-pub(super) fn regions(area: Rect) -> [Rect; 3] {
+pub(super) fn regions(area: Rect) -> [Rect; 4] {
     Layout::vertical([
-        Constraint::Min(5),
+        Constraint::Length(1),
+        Constraint::Min(1),
         Constraint::Length(1),
         Constraint::Length(3),
     ])
@@ -24,20 +33,46 @@ pub(super) fn regions(area: Rect) -> [Rect; 3] {
 
 pub(super) fn draw(frame: &mut Frame<'_>, app: &mut AppState) {
     let area = frame.area();
-    let [chat, status, input] = regions(area);
+    let [header, chat, status, input] = regions(area);
     frame.render_widget(Block::default().style(theme::background()), area);
+
+    let title = Line::from(vec![
+        Span::styled(" ◆ jc-agent ", theme::accent().add_modifier(Modifier::BOLD)),
+        Span::styled(" / CONSOLE", Style::new().fg(theme::MUTED)),
+    ]);
+    frame.render_widget(
+        Paragraph::new(title).style(Style::new().bg(theme::PANEL)),
+        header,
+    );
 
     let transcript = paragraph(transcript(app));
     let lines = transcript.line_count(chat.width);
-    let offset = app.offset_for_viewport(lines, chat.height);
-    frame.render_widget(transcript.scroll((offset, 0)), chat);
-    app.update_scroll_bounds(lines, chat.height);
+    let show_startup = app.messages.is_empty()
+        || (!app.ready
+            && app
+                .messages
+                .iter()
+                .all(|entry| matches!(entry, Entry::Error(_))));
+    let transcript_area = if show_startup {
+        let [banner, messages] = Layout::vertical([
+            Constraint::Min(1),
+            Constraint::Length((lines.min(3) as u16).min(chat.height / 2)),
+        ])
+        .areas(chat);
+        draw_startup(frame, banner, app.ready);
+        messages
+    } else {
+        chat
+    };
+    let offset = app.offset_for_viewport(lines, transcript_area.height);
+    frame.render_widget(transcript.scroll((offset, 0)), transcript_area);
+    app.update_scroll_bounds(lines, transcript_area.height);
 
     let muted = Style::new().fg(theme::MUTED);
     let status_line = Line::from(vec![
         Span::styled(
             if app.model_alias.is_empty() {
-                "[Loading]".into()
+                "[No model]".into()
             } else {
                 format!("[{}]", app.model_alias)
             },
@@ -50,12 +85,22 @@ pub(super) fn draw(frame: &mut Frame<'_>, app: &mut AppState) {
             app.profile.label(),
             app.total_tokens,
         )),
-        Span::styled("F2: Next  Ctrl+M/Alt+M: Models  Ctrl+T: Tools", muted),
+        Span::styled(
+            "F2: Next  Ctrl+M: Models  Ctrl+T: Tools  Ctrl+S: Skill",
+            muted,
+        ),
     ]);
-    frame.render_widget(status_line, status);
+    frame.render_widget(
+        Paragraph::new(status_line).style(Style::new().bg(theme::PANEL)),
+        status,
+    );
 
     let focused = matches!(app.modal, modals::ActiveModal::None);
-    let border = if focused { theme::accent() } else { muted };
+    let border = if focused {
+        theme::accent()
+    } else {
+        Style::new().fg(theme::RULE)
+    };
     let title = if app.is_busy {
         let spinner = SPINNER[app.spinner % SPINNER.len()];
         match &app.running_tool {
@@ -63,9 +108,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, app: &mut AppState) {
             None => format!(" Thinking... {spinner} "),
         }
     } else {
-        " Input ".into()
+        " Prompt ".into()
     };
-    let block = Block::bordered().border_style(border).title(title);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(border)
+        .title(title);
     let inner = block.inner(input);
     let mut text = Text::from(app.input.split('\n').map(Line::raw).collect::<Vec<_>>());
     if focused {
@@ -86,6 +134,30 @@ pub(super) fn draw(frame: &mut Frame<'_>, app: &mut AppState) {
         inner,
     );
     modals::draw(frame, &mut app.modal, &app.model_alias, app.profile);
+}
+
+fn draw_startup(frame: &mut Frame<'_>, area: Rect, has_model: bool) {
+    let accent = theme::accent().add_modifier(Modifier::BOLD);
+    let mut lines: Vec<_> = if area.width >= 54 && area.height >= 9 {
+        WORDMARK
+            .into_iter()
+            .map(|row| Line::styled(row, accent))
+            .collect()
+    } else {
+        vec![Line::styled("jc-agent", accent)]
+    };
+    let hint = if has_model {
+        "Type a prompt and press Enter"
+    } else {
+        "Setup: jc-agent model add"
+    };
+    lines.extend([
+        Line::default(),
+        Line::styled(hint, Style::new().fg(theme::MUTED)),
+    ]);
+    let inset = area.height.saturating_sub(lines.len() as u16) / 2;
+    let centered = Rect::new(area.x, area.y + inset, area.width, area.height - inset);
+    frame.render_widget(Paragraph::new(lines).centered(), centered);
 }
 
 fn paragraph(text: Text<'_>) -> Paragraph<'_> {

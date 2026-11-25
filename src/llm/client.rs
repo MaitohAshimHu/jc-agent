@@ -123,6 +123,7 @@ impl LlmClient {
             api_key,
         )
         .json(payload)
+        .timeout(Duration::from_secs(120))
         .send()
         .await
         .context("Chat completion request failed")

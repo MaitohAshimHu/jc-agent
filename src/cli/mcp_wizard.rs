@@ -65,7 +65,7 @@ fn rea_config() -> Result<McpServerConfig> {
     })
 }
 
-fn detect_ghidra() -> Option<PathBuf> {
+pub(super) fn detect_ghidra() -> Option<PathBuf> {
     fs::read_dir("/opt")
         .ok()?
         .filter_map(Result::ok)

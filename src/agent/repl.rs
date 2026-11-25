@@ -7,13 +7,30 @@ use serde_json::Value;
 use super::{load_key, select_startup_model, AgentSession, ApprovalDecision, ToolApprover};
 use crate::{
     mcp::{McpManager, ToolProfile},
-    storage::db::Database,
+    storage::db::{Database, SavedChat},
 };
 
-pub async fn run(db: &Database, alias: Option<&str>) -> Result<()> {
+pub async fn run(
+    db: &Database,
+    alias: Option<&str>,
+    project: Option<String>,
+    saved: Option<SavedChat>,
+) -> Result<()> {
     let model = select_startup_model(db, alias)?;
     let api_key = load_key(&model)?;
     let mut session = AgentSession::new(model, api_key, McpManager::start(db).await?);
+    session.configure_chat(saved, db.list_models()?);
+    for message in session.history() {
+        if let Some(content) = &message.content {
+            println!("{}: {content}", message.role);
+        }
+    }
+    session.project_prompt = project;
+    session.skill_prompt = db
+        .list_skills()?
+        .into_iter()
+        .find(|skill| skill.is_active)
+        .map(|skill| skill.system_prompt);
     let result = read_commands(db, &mut session).await;
     let shutdown = session.shutdown().await;
     result.and(shutdown)
@@ -37,7 +54,7 @@ async fn read_commands(db: &Database, session: &mut AgentSession) -> Result<()> 
             "" => {}
             "/exit" => return Ok(()),
             "/clear" => {
-                session.clear_history();
+                session.clear_history()?;
                 println!("Conversation cleared.");
             }
             "/tools" => {
